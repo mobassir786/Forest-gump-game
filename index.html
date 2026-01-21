@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Riddle Raiders: Crystal Clash</title>
+    <style>
+        body {
+            margin: 0;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #000;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+        canvas {
+            border: 2px solid #ffd700;
+            background: linear-gradient(to bottom, #2e4b26, #1a2e16);
+        }
+        .overlay {
+            position: absolute;
+            color: #ffd700;
+            text-align: center;
+            width: 100%;
+            top: 50%;
+            transform: translateY(-50%);
+            display: none;
+        }
+        .overlay h1 {
+            font-size: 2.5em;
+            margin: 0;
+            text-shadow: 0 0 10px #ffd700;
+        }
+        .overlay p {
+            font-size: 1.2em;
+            margin: 10px 0;
+        }
+        #riddleModal, #shopModal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            border: 2px solid #ffd700;
+            padding: 20px;
+            color: #ffd700;
+            text-align: center;
+            display: none;
+            z-index: 10;
+        }
+        #riddleModal p, #shopModal p {
+            margin: 0 0 10px;
+            font-size: 1.2em;
+        }
+        #riddleModal input {
+            padding: 5px;
+            margin-bottom: 10px;
+        }
+        #riddleModal button, #shopModal button {
+            padding: 5px 10px;
+            background: #ffd700;
+            color: #000;
+            border: none;
+            cursor: pointer;
+        }
+        #riddleModal button:hover, #shopModal button:hover {
+            background: #ffeb3b;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="600" height="400"></canvas>
+    <div id="startScreen" class="overlay">
+        <h1>Riddle Raiders</h1>
+        <p>Crystal Clash</p>
+        <p>You are a Riddle Raider, on a mission to steal ancient crystals from the Enchanted Forest.</p>
+        <p>But beware—solve riddles in time and escape the guardians!</p>
+        <p>Press Enter to Begin</p>
+    </div>
+    <div id="gameOverScreen" class="overlay">
+        <h1>Quest Failed</h1>
+        <p id="finalScore"></p>
+        <p>Press Enter to Try Again</p>
+    </div>
+    <div id="victoryScreen" class="overlay">
+        <h1>Victory!</h1>
+        <p>You've Conquered the Forest!</p>
+        <p id="victoryScore"></p>
+        <p>Press Enter to Play Again</p>
+    </div>
+    <div id="riddleModal">
+        <p id="riddleQuestion"></p>
+        <input type="text" id="riddleAnswer" placeholder="Enter your answer">
+        <button onclick="submitRiddleAnswer()">Submit</button>
+    </div>
+    <div id="shopModal">
+        <p>In-Game Shop</p>
+        <p>Coins: <span id="coinCount">0</span></p>
+        <p>Extra Mana (50 Mana) - 50 Coins <button onclick="buyMana()">Buy</button></p>
+        <p>Time Boost (10s) - 30 Coins <button onclick="buyTimeBoost()">Buy</button></p>
+        <button onclick="closeShop()">Close</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const victoryScreen = document.getElementById('victoryScreen');
+        const finalScoreText = document.getElementById('finalScore');
+        const victoryScoreText = document.getElementById('victoryScore');
+        const riddleModal = document.getElementById('riddleModal');
+        const riddleQuestion = document.getElementById('riddleQuestion');
+        const riddleAnswer = document.getElementById('riddleAnswer');
+        const shopModal = document.getElementById('shopModal');
+        const coinCountText = document.getElementById('coinCount');
+
+        const bgMusic = new Audio('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3');
+        bgMusic.loop = true;
+        bgMusic.volume = 0.2;
+        const collectSound = new Audio('https://www.freesound.org/data/previews/145/145681_2527992-lq.mp3');
+        collectSound.volume = 0.4;
+
+        let gameState = 'start';
+        let player = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            width: 20,
+            height: 20,
+            speed: 3,
+            mana: 100,
+            coins: 0
+        };
+        let crystals = [];
+        let enemies = [];
+        let riddles = [];
+        let level = 1;
+        let score = 0;
+        let keys = {};
+        let currentRiddle = null;
+        let timeLeft = 60;
+        let timeBoost = 0;
+
+        const customRiddles = [
+            { question: "baani baani baani pila de hai sabko paani", answer: "vaani" },
+            { question: "whatttt mennnnn? again late??", answer: "mamatha" },
+            { question: "business ka guru gyaan me khub pelu", answer: "asif" },
+            { question: "Main ek jaadugar ka dost hoon, aur mere bina spell kaam nahi karta. Main kaun hoon?", answer: "wand" },
+            { question: "Main forest mein chhupa hoon, aur jab tu mujhe chhoo lega, tera mana badh jayega. Main kya hoon?", answer: "magic flower" }
+        ];
+
+        let usedRiddleIndices = [];
+
+        function resetRiddles() {
+            usedRiddleIndices = [];
+        }
+
+        function initLevel() {
+            crystals = [];
+            enemies = [];
+            riddles = [];
+            timeLeft = 60 - (level * 5); // Time: Level 1: 60s, Level 2: 55s, Level 3: 50s
+            const crystalCount = 1;
+            const enemyCount = level; // Level 1: 1 enemy, Level 2: 2 enemies, Level 3: 3 enemies
+            for (let i = 0; i < crystalCount; i++) {
+                crystals.push({
+                    x: Math.random() * (canvas.width - 20),
+                    y: Math.random() * (canvas.height - 20),
+                    width: 15,
+                    height: 15,
+                    collected: false
+                });
+            }
+            for (let i = 0; i < enemyCount; i++) {
+                enemies.push({
+                    x: Math.random() * (canvas.width - 20),
+                    y: Math.random() * (canvas.height - 20),
+                    width: 20,
+                    height: 20,
+                    speed: 0.2 + (level * 0.1) // Speed: Level 1: 0.2, Level 2: 0.3, Level 3: 0.4
+                });
+            }
+            let riddleIndex;
+            if (level === 1) {
+                // For Level 1, always use the first riddle
+                riddleIndex = 0;
+                usedRiddleIndices = [0];
+            } else {
+                // For other levels, select a random riddle excluding the first one
+                if (usedRiddleIndices.length >= customRiddles.length) {
+                    resetRiddles();
+                    usedRiddleIndices = [0]; // Ensure first riddle remains used
+                }
+                do {
+                    riddleIndex = Math.floor(Math.random() * (customRiddles.length - 1)) + 1; // Exclude index 0
+                } while (usedRiddleIndices.includes(riddleIndex));
+                usedRiddleIndices.push(riddleIndex);
+            }
+            riddles.push({
+                x: crystals[0].x - 40,
+                y: crystals[0].y - 30,
+                width: 100,
+                height: 40,
+                question: customRiddles[riddleIndex].question,
+                answer: customRiddles[riddleIndex].answer,
+                solved: false
+            });
+        }
+
+        window.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            if (gameState === 'start' && e.key === 'Enter') {
+                gameState = 'playing';
+                startScreen.style.display = 'none';
+                resetRiddles();
+                initLevel();
+                bgMusic.play();
+            }
+            if ((gameState === 'game_over' || gameState === 'victory') && e.key === 'Enter') {
+                gameState = 'playing';
+                gameOverScreen.style.display = 'none';
+                victoryScreen.style.display = 'none';
+                player.x = canvas.width / 2;
+                player.y = canvas.height / 2;
+                player.mana = 100;
+                player.coins = player.coins; // Retain coins
+                crystals = [];
+                enemies = [];
+                riddles = [];
+                score = 0;
+                level = 1;
+                timeLeft = 60;
+                timeBoost = 0;
+                resetRiddles();
+                initLevel();
+                bgMusic.play();
+            }
+            if (gameState === 'playing' && e.key === 's' && riddleModal.style.display !== 'block') { // Added condition to prevent shop opening during riddle input
+                shopModal.style.display = 'block';
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+
+        function submitRiddleAnswer() {
+            if (currentRiddle) {
+                const answer = riddleAnswer.value.trim().toLowerCase();
+                if (answer === currentRiddle.answer) {
+                    currentRiddle.solved = true;
+                    score += 100;
+                    player.mana += 10;
+                }
+                riddleModal.style.display = 'none';
+                riddleAnswer.value = '';
+                currentRiddle = null;
+            }
+        }
+
+        function buyMana() {
+            if (player.coins >= 50) {
+                player.coins -= 50;
+                player.mana = Math.min(player.mana + 50, 100);
+                coinCountText.textContent = player.coins;
+            } else {
+                alert("Not enough coins!");
+            }
+        }
+
+        function buyTimeBoost() {
+            if (player.coins >= 30) {
+                player.coins -= 30;
+                timeBoost += 10;
+                coinCountText.textContent = player.coins;
+            } else {
+                alert("Not enough coins!");
+            }
+        }
+
+        function closeShop() {
+            shopModal.style.display = 'none';
+        }
+
+        canvas.addEventListener('click', (e) => {
+            if (gameState === 'playing') {
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+
+                for (let i = 0; i < riddles.length; i++) {
+                    const r = riddles[i];
+                    if (mouseX >= r.x && mouseX <= r.x + r.width && mouseY >= r.y && mouseY <= r.y + r.height && !r.solved) {
+                        currentRiddle = r;
+                        riddleQuestion.textContent = r.question;
+                        riddleModal.style.display = 'block';
+                        riddleAnswer.focus();
+                        return;
+                    }
+                }
+
+                if (player.mana >= 10 && riddleModal.style.display === 'none') {
+                    for (let i = 0; i < enemies.length; i++) {
+                        const e = enemies[i];
+                        if (mouseX >= e.x && mouseX <= e.x + e.width && mouseY >= e.y && mouseY <= e.y + e.height) {
+                            enemies.splice(i, 1);
+                            player.mana -= 10;
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        function endGame() {
+            gameState = 'game_over';
+            gameOverScreen.style.display = 'block';
+            finalScoreText.textContent = `Score: ${score}`;
+            bgMusic.pause();
+        }
+
+        function victory() {
+            gameState = 'victory';
+            victoryScreen.style.display = 'block';
+            victoryScoreText.textContent = `Score: ${score}`;
+            bgMusic.pause();
+        }
+
+        function gameLoop() {
+            if (gameState === 'start') {
+                startScreen.style.display = 'block';
+            } else if (gameState === 'playing') {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                let newX = player.x;
+                let newY = player.y;
+                if (keys['ArrowUp'] && player.y > 0) newY -= player.speed;
+                if (keys['ArrowDown'] && player.y < canvas.height - player.height) newY += player.speed;
+                if (keys['ArrowLeft'] && player.x > 0) newX -= player.speed;
+                if (keys['ArrowRight'] && player.x < canvas.width - player.width) newX += player.speed;
+
+                let canMove = true;
+                for (let e of enemies) {
+                    if (newX < e.x + e.width && newX + player.width > e.x && newY < e.y + e.height && newY + player.height > e.y) {
+                        player.mana -= 10;
+                        canMove = false;
+                        break;
+                    }
+                }
+                if (canMove) {
+                    player.x = newX;
+                    player.y = newY;
+                }
+
+                enemies.forEach(e => {
+                    const dx = player.x - e.x;
+                    const dy = player.y - e.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    if (distance > 0) {
+                        e.x += (dx / distance) * e.speed;
+                        e.y += (dy / distance) * e.speed;
+                    }
+                });
+
+                crystals.forEach((c, index) => {
+                    if (!c.collected) {
+                        const dx = c.x - player.x;
+                        const dy = c.y - player.y;
+                        const distance = Math.sqrt(dx * dx + dy * dy);
+                        if (distance < 20 && riddles.every(r => r.solved)) {
+                            c.collected = true;
+                            player.coins += 20;
+                            score += 50;
+                            collectSound.play();
+                        }
+                    }
+                    if (!c.collected) {
+                        ctx.fillStyle = '#00b7eb';
+                        ctx.fillRect(c.x, c.y, c.width, c.height);
+                    }
+                });
+
+                if (crystals.every(c => c.collected)) {
+                    level++;
+                    if (level > 3) {
+                        score += 500;
+                        victory();
+                    } else {
+                        player.coins += 50; // Bonus coins for level completion
+                        initLevel();
+                    }
+                }
+
+                enemies.forEach(e => {
+                    ctx.fillStyle = '#ff0000';
+                    ctx.fillRect(e.x, e.y, e.width, e.height);
+                });
+
+                riddles.forEach(r => {
+                    if (!r.solved) {
+                        ctx.fillStyle = 'rgba(0, 255, 0, 0.5)';
+                        ctx.fillRect(r.x, r.y, r.width, r.height);
+                        ctx.fillStyle = '#fff';
+                        ctx.font = '12px Arial';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('Click to Solve Riddle', r.x + r.width / 2, r.y + r.height / 2);
+                    }
+                });
+
+                ctx.fillStyle = '#9400d3';
+                ctx.fillRect(player.x, player.y, player.width, player.height);
+
+                timeLeft -= 0.016; // Decrease time (assuming 60 FPS)
+                if (timeBoost > 0) {
+                    timeLeft += timeBoost;
+                    timeBoost = 0;
+                }
+                if (timeLeft <= 0 || player.mana <= 0) {
+                    endGame();
+                }
+
+                ctx.fillStyle = '#ffd700';
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'left';
+                ctx.fillText(`Score: ${score}`, 10, 20);
+                ctx.fillText(`Level: ${level}`, 10, 40);
+                ctx.fillText(`Time: ${Math.max(0, Math.floor(timeLeft))}`, 10, 60);
+                ctx.fillText(`Mana: ${player.mana.toFixed(0)}`, 10, 80);
+                ctx.fillText(`Coins: ${player.coins}`, 10, 100);
+                ctx.fillText(`Press S for Shop`, 10, 120);
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        startScreen.style.display = 'block';
+        gameLoop();
+    </script>
+</body>
+</html>
